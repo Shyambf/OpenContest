@@ -1,0 +1,9 @@
+{
+  "name": "c",
+  "packages": ["gcc"],
+  "source_file": "main.c",
+  "compile_commands": [
+    ["gcc", "-O2", "-pipe", "-static", "-s", "main.c", "-o", "main", "-lm"]
+  ],
+  "run_command": ["./main"]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "go",
+  "packages": ["golang-go"],
+  "source_file": "main.go",
+  "compile_commands": [
+    ["go", "build", "-o", "main", "main.go"]
+  ],
+  "run_command": ["./main"]
+}

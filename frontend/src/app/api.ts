@@ -208,6 +208,10 @@ export const api = {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
   },
+  authConfig: () =>
+    request<{ registrationEnabled: boolean }>("/auth/config/", {
+      auth: false,
+    }),
   login: (payload: { username: string; password: string }) =>
     request<{ token: string; user: AuthUser }>("/auth/login/", {
       method: "POST",
@@ -338,7 +342,19 @@ export const api = {
         body: JSON.stringify(payload ?? {}),
       },
     ),
-  clarifications: () => request<Clarification[]>("/clarifications/"),
+  clarifications: (contestId?: string) =>
+    request<Clarification[]>(contestId ? `/clarifications/?contestId=${encodeURIComponent(contestId)}` : "/clarifications/"),
+  createClarification: (payload: {
+    contest_id: string;
+    problem_letter?: string;
+    question: string;
+    reply?: string;
+    status?: "pending" | "broadcast";
+  }) =>
+    request<Clarification>("/clarifications/", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   replyClarification: (id: number, payload: { reply: string; status: "replied" | "broadcast" }) =>
     request<Clarification>(`/clarifications/${id}/`, {
       method: "PUT",

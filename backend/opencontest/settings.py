@@ -105,3 +105,4 @@ REST_FRAMEWORK = {
 RABBITMQ_URL = os.getenv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/")
 JUDGE_QUEUE = os.getenv("JUDGE_QUEUE", "judge.submissions")
 RUNNER_CALLBACK_TOKEN = os.getenv("RUNNER_CALLBACK_TOKEN", "dev-runner-token")
+ALLOW_REGISTRATION = os.getenv("ALLOW_REGISTRATION", "0") == "1"

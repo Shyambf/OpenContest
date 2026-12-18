@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { Play } from "lucide-react";
-import { api, type LanguageOption, type ProblemDetail, type Submission } from "../api";
+import { api, type Clarification, type LanguageOption, type ProblemDetail, type Submission } from "../api";
 import { ContestStandings } from "./Standings";
 
 export function ProblemView() {
   const { contestId, problemId } = useParams();
-  const [activeTab, setActiveTab] = useState<"statement" | "editor" | "submissions" | "standings">("statement");
+  const [activeTab, setActiveTab] = useState<"statement" | "editor" | "submissions" | "standings" | "clarifications">("statement");
   const [selectedLanguage, setSelectedLanguage] = useState("cpp");
   const [languages, setLanguages] = useState<LanguageOption[]>([{ id: "cpp", label: "C++ 17" }]);
   const [problemLetters, setProblemLetters] = useState<string[]>(["A"]);
@@ -122,7 +122,7 @@ int main() {
       </div>
 
       <div className="border-b border-[#646669] flex sticky top-[109px] bg-[#323437] z-30 overflow-x-auto">
-        {(["statement", "editor", "submissions", "standings"] as const).map((tab) => (
+        {(["statement", "editor", "submissions", "standings", "clarifications"] as const).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
@@ -154,6 +154,13 @@ int main() {
       {activeTab === "submissions" && <SubmissionsList submissions={submissions} />}
       {activeTab === "standings" && (
         <ContestStandings contestId={contestId} />
+      )}
+      {activeTab === "clarifications" && contestId && (
+        <ContestClarifications
+          contestId={contestId}
+          problemLetters={problemLetters}
+          currentProblemLetter={problemId || "A"}
+        />
       )}
     </div>
   );
@@ -416,6 +423,166 @@ function SubmissionsList({ submissions, compact = false }: { submissions: Submis
           </div>
         ))}
         {submissions.length === 0 && <div className="text-[#646669]">No submissions yet.</div>}
+      </div>
+    </div>
+  );
+}
+
+function ContestClarifications({
+  contestId,
+  problemLetters,
+  currentProblemLetter,
+}: {
+  contestId: string;
+  problemLetters: string[];
+  currentProblemLetter: string;
+}) {
+  const [items, setItems] = useState<Clarification[]>([]);
+  const [selectedLetter, setSelectedLetter] = useState(currentProblemLetter);
+  const [question, setQuestion] = useState("");
+  const [statusMessage, setStatusMessage] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const loadClarifications = () => {
+    api
+      .clarifications(contestId)
+      .then((data) => setItems(data))
+      .catch((err) => setStatusMessage(err instanceof Error ? err.message : "Failed to load clarifications"))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    setSelectedLetter(currentProblemLetter);
+  }, [currentProblemLetter]);
+
+  useEffect(() => {
+    loadClarifications();
+    const interval = window.setInterval(loadClarifications, 10000);
+    return () => window.clearInterval(interval);
+  }, [contestId]);
+
+  const handleAsk = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!question.trim()) return;
+    setStatusMessage("Sending question...");
+    try {
+      const created = await api.createClarification({
+        contest_id: contestId,
+        problem_letter: selectedLetter === "general" ? "" : selectedLetter,
+        question: question.trim(),
+      });
+      setItems((prev) => [created, ...prev]);
+      setQuestion("");
+      setStatusMessage("Question submitted.");
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : "Failed to submit question.");
+    }
+  };
+
+  const announcements = items.filter((item) => item.status === "broadcast");
+  const myQuestions = items.filter((item) => item.status !== "broadcast");
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+      {/* Ask Question Form */}
+      <form onSubmit={handleAsk} className="border border-[#646669] rounded p-5 bg-[#2c2e31] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-[#e2b714] text-base">Ask a Question</h2>
+          <select
+            value={selectedLetter}
+            onChange={(e) => setSelectedLetter(e.target.value)}
+            className="bg-[#323437] border border-[#646669] rounded px-3 py-1.5 text-sm text-[#d1d0c5] focus:outline-none focus:border-[#e2b714]"
+          >
+            <option value="general">General (Contest)</option>
+            {problemLetters.map((letter) => (
+              <option key={letter} value={letter}>
+                Problem {letter}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <textarea
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          placeholder="Describe your question about the problem statement or contest rules..."
+          rows={3}
+          className="w-full bg-[#323437] border border-[#646669] rounded p-3 text-sm text-[#d1d0c5] placeholder-[#646669] focus:outline-none focus:border-[#e2b714]"
+          required
+        />
+
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs text-[#646669]">{statusMessage}</span>
+          <button
+            type="submit"
+            className="px-4 py-2 bg-[#e2b714] text-[#323437] rounded text-sm hover:bg-[#d1a613] transition-colors"
+          >
+            Send Question
+          </button>
+        </div>
+      </form>
+
+      {/* Announcements */}
+      <div className="space-y-3">
+        <h3 className="text-sm uppercase tracking-wider text-[#e2b714]">Announcements</h3>
+        {announcements.length === 0 ? (
+          <div className="text-sm text-[#646669] border border-[#3c3f43] rounded p-4">
+            {loading ? "Loading announcements..." : "No announcements yet."}
+          </div>
+        ) : (
+          announcements.map((item) => (
+            <div key={item.id} className="border border-[#e2b714]/60 bg-[#2c2e31] rounded p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs text-[#646669]">
+                <span className="px-2 py-0.5 border border-[#e2b714] text-[#e2b714] rounded">
+                  BROADCAST{item.problemLabel ? ` · ${item.problemLabel}` : ""}
+                </span>
+                <span>{new Date(item.updatedAt || item.submittedAt).toLocaleString()}</span>
+              </div>
+              {item.question && item.question !== item.reply && (
+                <div className="text-xs text-[#646669]">{item.question}</div>
+              )}
+              <div className="text-sm text-[#d1d0c5] whitespace-pre-wrap">{item.reply}</div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* My Questions */}
+      <div className="space-y-3">
+        <h3 className="text-sm uppercase tracking-wider text-[#d1d0c5]">My Questions</h3>
+        {myQuestions.length === 0 ? (
+          <div className="text-sm text-[#646669] border border-[#3c3f43] rounded p-4">
+            {loading ? "Loading questions..." : "You haven't asked any questions yet."}
+          </div>
+        ) : (
+          myQuestions.map((item) => (
+            <div key={item.id} className="border border-[#646669] bg-[#2c2e31] rounded p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-[#e2b714]">
+                  {item.problemLabel || "General"}
+                </span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`px-2 py-0.5 border rounded uppercase ${
+                      item.status === "replied"
+                        ? "border-[#879f27] text-[#879f27]"
+                        : "border-[#e2b714] text-[#e2b714]"
+                    }`}
+                  >
+                    {item.status}
+                  </span>
+                  <span className="text-[#646669]">{new Date(item.submittedAt).toLocaleString()}</span>
+                </div>
+              </div>
+              <div className="text-sm text-[#d1d0c5] whitespace-pre-wrap">{item.question}</div>
+              {item.reply && (
+                <div className="border-t border-[#3c3f43] pt-2 text-sm text-[#879f27] whitespace-pre-wrap">
+                  Jury reply: {item.reply}
+                </div>
+              )}
+            </div>
+          ))
+        )}
       </div>
     </div>
   );

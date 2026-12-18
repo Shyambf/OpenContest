@@ -4,7 +4,7 @@ import pika
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from judge.models import Submission
+from judge.models import Contest, Submission
 from judge.standings import recompute_contest_standings, FINAL_STATUSES
 
 class Command(BaseCommand):
@@ -72,7 +72,8 @@ class Command(BaseCommand):
             self.stdout.write(f"Updated submission {submission_id}: {submission.status}")
             
             if submission.status in FINAL_STATUSES:
-                self.pending_standings_updates.add(submission.contest_id)
+                contest = Contest.objects.get(id=submission.contest_id)
+                recompute_contest_standings(contest)
                 
         except Submission.DoesNotExist:
             self.stderr.write(f"Submission {submission_id} not found")

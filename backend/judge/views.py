@@ -6,7 +6,7 @@ from django.utils import timezone
 from datetime import timedelta
 from django.http import HttpResponse, StreamingHttpResponse
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.db.models.functions import TruncDate
 import json
 import re
@@ -52,8 +52,15 @@ RUNNER_ONLINE_SECONDS = 15
 RUNNER_VISIBLE_SECONDS = 30
 DEFAULT_LANGUAGES = [
     {"id": "cpp", "label": "C++ 17"},
+    {"id": "cpp20", "label": "C++ 20"},
+    {"id": "c", "label": "C (GCC)"},
     {"id": "python", "label": "Python 3"},
+    {"id": "pypy3", "label": "PyPy 3"},
     {"id": "java", "label": "Java 17"},
+    {"id": "kotlin", "label": "Kotlin"},
+    {"id": "csharp", "label": "C# (.NET 8)"},
+    {"id": "go", "label": "Go"},
+    {"id": "nodejs", "label": "JavaScript (Node.js)"},
     {"id": "rust", "label": "Rust"},
 ]
 GENERATED_TESTS_LIMIT = 100
@@ -67,10 +74,21 @@ def health(_request):
     return Response({"status": "ok"})
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def auth_config(_request):
+    return Response({"registrationEnabled": settings.ALLOW_REGISTRATION})
+
+
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
 def register(request):
+    if not settings.ALLOW_REGISTRATION:
+        return Response(
+            {"detail": "Public registration is disabled."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
     serializer = RegisterSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     user = serializer.save()
@@ -237,8 +255,11 @@ def register_for_contest(request, contest_id):
 def clarifications(request):
     if request.method == "GET":
         queryset = Clarification.objects.select_related("contest", "problem")
+        contest_id = request.query_params.get("contestId")
+        if contest_id:
+            queryset = queryset.filter(contest_id=contest_id)
         if not request.user.is_staff:
-            queryset = queryset.filter(user=request.user.username) | queryset.filter(status="broadcast")
+            queryset = queryset.filter(Q(user=request.user.username) | Q(status="broadcast"))
         return Response(ClarificationSerializer(queryset.distinct(), many=True).data)
 
     serializer = ClarificationCreateSerializer(data=request.data)
@@ -255,11 +276,14 @@ def clarifications(request):
             letter=data["problem_letter"],
         )
         problem = contest_problem.problem
+    is_broadcast = request.user.is_staff and data.get("status") == "broadcast"
     clarification = Clarification.objects.create(
         user=request.user.username,
         contest=contest,
         problem=problem,
         question=data["question"],
+        reply=(data.get("reply") or data["question"]) if is_broadcast else "",
+        status="broadcast" if is_broadcast else "pending",
     )
     return Response(ClarificationSerializer(clarification).data, status=status.HTTP_201_CREATED)
 

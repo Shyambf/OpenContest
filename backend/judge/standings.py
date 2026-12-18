@@ -1,3 +1,5 @@
+from django.db import transaction
+
 from .models import ContestProblem, StandingsRow, Submission
 
 
@@ -14,6 +16,7 @@ def recompute_contest_standings(contest):
     }
     users = (
         Submission.objects.filter(contest=contest)
+        .order_by("user")
         .values_list("user", flat=True)
         .distinct()
     )
@@ -60,17 +63,18 @@ def recompute_contest_standings(contest):
         )
 
     rows.sort(key=lambda item: (-item["score"], -item["solved_count"], item["penalty"], item["handle"].lower()))
-    StandingsRow.objects.filter(contest=contest).delete()
-    StandingsRow.objects.bulk_create(
-        [
-            StandingsRow(
-                contest=contest,
-                rank=index + 1,
-                handle=row["handle"],
-                rating=row["rating"],
-                score=row["score"],
-                problems=row["problems"],
-            )
-            for index, row in enumerate(rows)
-        ]
-    )
+    with transaction.atomic():
+        StandingsRow.objects.filter(contest=contest).delete()
+        StandingsRow.objects.bulk_create(
+            [
+                StandingsRow(
+                    contest=contest,
+                    rank=index + 1,
+                    handle=row["handle"],
+                    rating=row["rating"],
+                    score=row["score"],
+                    problems=row["problems"],
+                )
+                for index, row in enumerate(rows)
+            ]
+        )

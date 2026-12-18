@@ -1,0 +1,9 @@
+{
+  "name": "csharp",
+  "packages": [],
+  "source_file": "Program.cs",
+  "compile_commands": [
+    ["sh", "-c", "printf '<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup></Project>' > Main.csproj && dotnet build Main.csproj -c Release --nologo -o out"]
+  ],
+  "run_command": ["/usr/bin/env", "DOTNET_GCHeapHardLimit=0x10000000", "/usr/bin/dotnet", "out/Main.dll"]
+}

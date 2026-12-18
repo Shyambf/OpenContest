@@ -404,6 +404,8 @@ class ClarificationCreateSerializer(serializers.Serializer):
     problem_id = serializers.IntegerField(required=False, allow_null=True)
     problem_letter = serializers.CharField(required=False, allow_blank=True)
     question = serializers.CharField()
+    reply = serializers.CharField(required=False, allow_blank=True)
+    status = serializers.ChoiceField(choices=["pending", "broadcast"], required=False, default="pending")
 
 
 class ClarificationReplySerializer(serializers.Serializer):

@@ -1,0 +1,7 @@
+{
+  "name": "pypy3",
+  "packages": ["pypy3"],
+  "source_file": "main.py",
+  "compile_commands": [],
+  "run_command": ["/usr/bin/pypy3", "main.py"]
+}

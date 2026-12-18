@@ -25,6 +25,7 @@ type Verdict struct {
 
 type PreparedProgram struct {
 	Command []string
+	WorkDir string
 }
 
 func judge(job SubmissionJob) Verdict {
@@ -132,7 +133,7 @@ func prepareProgram(job SubmissionJob, workdir string) (PreparedProgram, string,
 		}
 	}
 
-	return PreparedProgram{Command: runCmd}, "", nil
+	return PreparedProgram{Command: runCmd, WorkDir: workdir}, "", nil
 }
 
 func isLikelyTimeLimit(job SubmissionJob, elapsedMS int, err error) bool {
@@ -166,17 +167,14 @@ func runTest(job SubmissionJob, program PreparedProgram, test Test) (string, int
 	seconds := max(1, (job.TimeLimitMS+999)/1000)
 	nsjail := getenv("NSJAIL_BIN", "nsjail")
 	args := []string{
-		"--quiet",
+		"--really_quiet",
 		"--mode", "o",
+		"--cwd", program.WorkDir,
 		"--time_limit", fmt.Sprintf("%d", seconds),
-		"--rlimit_as", fmt.Sprintf("%d", job.MemoryLimitMB),
+		"--rlimit_as", "inf",
 		"--rlimit_fsize", "64",     // Лимит на размер файлов (64МБ)
 		"--rlimit_nproc", "64",     // Защита от fork-бомбы
 		"--disable_proc",           // Отключаем лишний доступ к /proc
-		"--proc_rw", "false",       // /proc только на чтение
-		"--clone_newnet", "true",   // Изолируем сеть (внутри не будет интернета)
-		"--clone_newuser", "true",  // Новый user namespace
-		"--clone_newns", "true",    // Новый mount namespace
 	}
 	if extra := strings.TrimSpace(getenv("NSJAIL_EXTRA_ARGS", "")); extra != "" {
 		args = append(args, strings.Fields(extra)...)

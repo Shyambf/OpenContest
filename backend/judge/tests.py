@@ -1,6 +1,6 @@
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from io import BytesIO
@@ -12,7 +12,10 @@ from .models import Clarification, Contest, ContestProblem, Problem, SampleTest,
 
 class AdminApiTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create_user("admin", password="admin123", is_staff=True)
+        self.admin, _ = User.objects.get_or_create(
+            username="admin",
+            defaults={"is_staff": True, "is_superuser": True},
+        )
         self.coder = User.objects.create_user("coder", password="coder123")
         self.admin_token = Token.objects.create(user=self.admin)
         self.problem = Problem.objects.create(
@@ -44,6 +47,53 @@ class AdminApiTests(TestCase):
     def auth(self):
         return {"HTTP_AUTHORIZATION": f"Token {self.admin_token.key}"}
 
+    def test_registration_is_disabled_by_default(self):
+        config_response = self.client.get("/api/auth/config/")
+        self.assertEqual(config_response.status_code, 200)
+        self.assertEqual(config_response.json(), {"registrationEnabled": False})
+
+        response = self.client.post(
+            "/api/auth/register/",
+            data={
+                "username": "new-user",
+                "email": "new@example.test",
+                "password": "password123",
+                "role": "participant",
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(User.objects.filter(username="new-user").exists())
+
+    def test_ensure_admin_creates_user_from_env(self):
+        from django.core.management import call_command
+        import os
+        from unittest.mock import patch
+
+        with patch.dict(
+            os.environ,
+            {
+                "ADMIN_USERNAME": "envadmin",
+                "ADMIN_PASSWORD": "TestEnvPassword123!",
+                "ADMIN_EMAIL": "envadmin@example.test",
+            },
+        ):
+            call_command("ensure_admin")
+
+        admin_user = User.objects.get(username="envadmin")
+        self.assertTrue(admin_user.is_staff)
+        self.assertTrue(admin_user.is_superuser)
+        self.assertTrue(admin_user.check_password("TestEnvPassword123!"))
+
+        response = self.client.post(
+            "/api/auth/login/",
+            data={"username": "envadmin", "password": "TestEnvPassword123!"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["user"]["role"], "admin")
+
+    @override_settings(ALLOW_REGISTRATION=True)
     def test_public_second_admin_registration_is_rejected(self):
         response = self.client.post(
             "/api/auth/register/",
@@ -58,6 +108,38 @@ class AdminApiTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertFalse(User.objects.filter(username="another-admin").exists())
+
+    def test_languages_endpoint_includes_added_languages(self):
+        response = self.client.get("/api/languages/")
+        self.assertEqual(response.status_code, 200)
+        ids = {item["id"] for item in response.json()}
+        self.assertTrue({"cpp", "cpp20", "c", "python", "pypy3", "java", "kotlin", "csharp", "go", "nodejs", "rust"}.issubset(ids))
+
+    def test_standings_recompute_deduplicates_users_and_updates_score(self):
+        from .standings import recompute_contest_standings
+
+        Submission.objects.create(
+            user="coder",
+            contest=self.contest,
+            problem=self.problem,
+            language="python",
+            source_code="print(0)",
+            status="WA",
+        )
+        Submission.objects.create(
+            user="coder",
+            contest=self.contest,
+            problem=self.problem,
+            language="python",
+            source_code="print(3)",
+            status="AC",
+        )
+        recompute_contest_standings(self.contest)
+        rows = list(self.contest.standings.filter(handle="coder"))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].score, 1000)
+        self.assertTrue(rows[0].problems["A"]["solved"])
+        self.assertEqual(rows[0].problems["A"]["attempts"], 2)
 
     def test_admin_summary_returns_real_counts(self):
         response = self.client.get("/api/admin/summary/", **self.auth())
@@ -208,3 +290,34 @@ class AdminApiTests(TestCase):
         self.assertEqual(payload["problemsSolved"], 0)
         self.assertEqual(payload["contestsAttended"], 1)
         self.assertEqual(len(payload["recentSubmissions"]), 1)
+
+    def test_participant_question_and_admin_broadcast(self):
+        coder_token = Token.objects.create(user=self.coder)
+        coder_auth = {"HTTP_AUTHORIZATION": f"Token {coder_token.key}"}
+
+        ask_res = self.client.post(
+            "/api/clarifications/",
+            data={"contest_id": self.contest.id, "problem_letter": "A", "question": "Input constraints?"},
+            content_type="application/json",
+            **coder_auth,
+        )
+        self.assertEqual(ask_res.status_code, 201)
+        self.assertEqual(ask_res.json()["status"], "pending")
+
+        broadcast_res = self.client.post(
+            "/api/clarifications/",
+            data={
+                "contest_id": self.contest.id,
+                "question": "Use fast I/O.",
+                "reply": "Use fast I/O.",
+                "status": "broadcast",
+            },
+            content_type="application/json",
+            **self.auth(),
+        )
+        self.assertEqual(broadcast_res.status_code, 201)
+        self.assertEqual(broadcast_res.json()["status"], "broadcast")
+
+        list_res = self.client.get(f"/api/clarifications/?contestId={self.contest.id}", **coder_auth)
+        self.assertEqual(list_res.status_code, 200)
+        self.assertEqual(len(list_res.json()), 2)

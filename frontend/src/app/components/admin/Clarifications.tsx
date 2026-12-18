@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import { Send, Radio } from "lucide-react";
-import { api, type Clarification } from "../../api";
+import { api, type Clarification, type Contest } from "../../api";
 
 export function Clarifications() {
   const [clarifications, setClarifications] = useState<Clarification[]>([]);
+  const [contests, setContests] = useState<Contest[]>([]);
   const [selectedClarification, setSelectedClarification] = useState<Clarification | null>(null);
   const [replyText, setReplyText] = useState("");
   const [replyMode, setReplyMode] = useState<"private" | "broadcast">("private");
+  const [announceContestId, setAnnounceContestId] = useState("");
+  const [announceProblemLetter, setAnnounceProblemLetter] = useState("");
+  const [announceText, setAnnounceText] = useState("");
   const [message, setMessage] = useState("");
 
   useEffect(() => {
@@ -19,7 +23,35 @@ export function Clarifications() {
         );
       })
       .catch((error) => setMessage(error instanceof Error ? error.message : "Failed to load clarifications"));
+    api
+      .contests()
+      .then((items) => {
+        setContests(items);
+        setAnnounceContestId((cur) => cur || items[0]?.id || "");
+      })
+      .catch(() => {});
   }, []);
+
+  const handlePublishAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!announceContestId || !announceText.trim()) return;
+    setMessage("Publishing announcement...");
+    try {
+      const created = await api.createClarification({
+        contest_id: announceContestId,
+        problem_letter: announceProblemLetter.trim().toUpperCase(),
+        question: announceText.trim(),
+        reply: announceText.trim(),
+        status: "broadcast",
+      });
+      setClarifications((items) => [created, ...items]);
+      setAnnounceText("");
+      setAnnounceProblemLetter("");
+      setMessage("Announcement published.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Failed to publish announcement");
+    }
+  };
 
   const handleSendReply = async (mode = replyMode) => {
     if (!selectedClarification || !replyText.trim()) return;
@@ -70,6 +102,53 @@ export function Clarifications() {
         <p className="text-[#646669]">Manage participant questions and announcements</p>
         {message && <p className="text-[#646669] text-sm mt-2">{message}</p>}
       </div>
+
+      {/* Publish Direct Announcement */}
+      <form onSubmit={handlePublishAnnouncement} className="mb-8 border border-[#646669] rounded p-4 bg-[#2c2e31] space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 text-sm text-[#e2b714]">
+            <Radio size={16} />
+            <span>New Announcement (Broadcast)</span>
+          </div>
+          <select
+            value={announceContestId}
+            onChange={(e) => setAnnounceContestId(e.target.value)}
+            className="bg-[#323437] border border-[#646669] rounded px-3 py-1.5 text-sm text-[#d1d0c5] focus:outline-none focus:border-[#e2b714]"
+            required
+          >
+            {contests.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.title}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            value={announceProblemLetter}
+            onChange={(e) => setAnnounceProblemLetter(e.target.value)}
+            placeholder="Problem letter (optional, e.g. A)"
+            maxLength={4}
+            className="bg-[#323437] border border-[#646669] rounded px-3 py-1.5 text-sm text-[#d1d0c5] placeholder-[#646669] focus:outline-none focus:border-[#e2b714] w-56"
+          />
+        </div>
+        <div className="flex flex-col sm:flex-row gap-3">
+          <input
+            type="text"
+            value={announceText}
+            onChange={(e) => setAnnounceText(e.target.value)}
+            placeholder="Announcement message for all contest participants..."
+            className="flex-1 bg-[#323437] border border-[#646669] rounded px-3 py-2 text-sm text-[#d1d0c5] placeholder-[#646669] focus:outline-none focus:border-[#e2b714]"
+            required
+          />
+          <button
+            type="submit"
+            className="px-4 py-2 bg-[#e2b714] text-[#323437] rounded text-sm hover:bg-[#d1a613] transition-colors flex items-center justify-center gap-2"
+          >
+            <Radio size={14} />
+            <span>Broadcast</span>
+          </button>
+        </div>
+      </form>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="space-y-3">

@@ -1,0 +1,7 @@
+{
+  "name": "nodejs",
+  "packages": ["nodejs"],
+  "source_file": "main.js",
+  "compile_commands": [],
+  "run_command": ["/usr/bin/node", "main.js"]
+}
