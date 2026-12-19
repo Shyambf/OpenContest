@@ -125,8 +125,8 @@ func prepareProgram(job SubmissionJob, workdir string) (PreparedProgram, string,
 
 	runCmd := make([]string, len(lang.RunCommand))
 	for i, part := range lang.RunCommand {
-		if strings.HasPrefix(part, "./") || part == "main" || part == "Main" {
-			// Если это ./main или что-то подобное, делаем абсолютный путь к ворквиру
+		if strings.HasPrefix(part, "./") || part == "main" {
+			// Если это ./main, делаем абсолютный путь к workdir (не трогая имя класса Java Main)
 			runCmd[i] = filepath.Join(workdir, strings.TrimPrefix(part, "./"))
 		} else {
 			runCmd[i] = part
@@ -244,7 +244,7 @@ print("OK" if ok else "WA")
 	})
 	checkJob := job
 	checkJob.TimeLimitMS = max(1000, job.TimeLimitMS)
-	result, _, _, err := runTest(checkJob, PreparedProgram{Command: []string{"/usr/bin/python3", checkerPath}}, Test{Input: string(payload), Output: "OK"})
+	result, _, _, err := runTest(checkJob, PreparedProgram{Command: []string{"/usr/bin/python3", checkerPath}, WorkDir: workdir}, Test{Input: string(payload), Output: "OK"})
 	if err != nil {
 		return false, result, err
 	}
