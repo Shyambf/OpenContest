@@ -57,7 +57,8 @@ function loadSavedCode(contestId?: string, problemId?: string, language?: string
 export function ProblemView() {
   const { contestId, problemId } = useParams();
   const [activeTab, setActiveTab] = useState<"statement" | "editor" | "submissions" | "standings" | "clarifications">("statement");
-  const [languages, setLanguages] = useState<LanguageOption[]>([{ id: "cpp", label: "C++ 17" }]);
+  const [languages, setLanguages] = useState<LanguageOption[]>([]);
+  const [languagesLoaded, setLanguagesLoaded] = useState(false);
   const [selectedLanguage, setSelectedLanguageState] = useState(() => loadSavedLang(contestId, problemId));
   const [problemLetters, setProblemLetters] = useState<string[]>(["A"]);
   const [problem, setProblem] = useState<ProblemDetail | null>(null);
@@ -91,7 +92,7 @@ export function ProblemView() {
   useEffect(() => {
     setSubmitMessage("");
     setRunMessage("");
-    const nextLang = loadSavedLang(contestId, problemId, languages);
+    const nextLang = loadSavedLang(contestId, problemId, languagesLoaded ? languages : undefined);
     setSelectedLanguageState(nextLang);
     setCodeState(loadSavedCode(contestId, problemId, nextLang));
   }, [contestId, problemId]);
@@ -107,8 +108,9 @@ export function ProblemView() {
     const loadLanguages = () => {
       api.languages().then((items) => {
         setLanguages(items);
+        setLanguagesLoaded(true);
         setSelectedLanguageState((current) => {
-          if (items.some((item) => item.id === current)) return current;
+          if (current && items.some((item) => item.id === current)) return current;
           return loadSavedLang(contestId, problemId, items);
         });
       });
@@ -221,6 +223,7 @@ export function ProblemView() {
             selectedLanguage={selectedLanguage}
             setSelectedLanguage={setSelectedLanguage}
             languages={languages}
+            languagesLoaded={languagesLoaded}
             onSubmit={submitSolution}
             submitMessage={submitMessage}
             onRun={runSample}
@@ -321,6 +324,7 @@ function CodeEditor({
   selectedLanguage,
   setSelectedLanguage,
   languages,
+  languagesLoaded,
   onSubmit,
   submitMessage,
   onRun,
@@ -333,6 +337,7 @@ function CodeEditor({
   selectedLanguage: string;
   setSelectedLanguage: (lang: string) => void;
   languages: LanguageOption[];
+  languagesLoaded: boolean;
   onSubmit: () => void;
   submitMessage: string;
   onRun: () => void;
@@ -361,7 +366,7 @@ function CodeEditor({
                 </option>
               ))
             ) : (
-              <option value="">No online runner</option>
+              <option value="">{languagesLoaded ? "No online runner" : "Loading..."}</option>
             )}
           </select>
         </div>
