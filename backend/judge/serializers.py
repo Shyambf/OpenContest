@@ -273,6 +273,7 @@ class ContestWriteSerializer(serializers.Serializer):
 
 
 class SubmissionSerializer(serializers.ModelSerializer):
+    publicId = serializers.UUIDField(source="public_id", read_only=True)
     problem = serializers.SerializerMethodField()
     contestId = serializers.CharField(source="contest_id", read_only=True)
     time = serializers.SerializerMethodField()
@@ -283,6 +284,7 @@ class SubmissionSerializer(serializers.ModelSerializer):
         model = Submission
         fields = [
             "id",
+            "publicId",
             "user",
             "contestId",
             "problem",
@@ -310,6 +312,21 @@ class SubmissionSerializer(serializers.ModelSerializer):
 
     def get_submittedAt(self, obj):
         return obj.submitted_at.isoformat()
+
+
+class SubmissionSummarySerializer(SubmissionSerializer):
+    class Meta(SubmissionSerializer.Meta):
+        fields = [
+            "publicId",
+            "user",
+            "contestId",
+            "problem",
+            "status",
+            "time",
+            "memory",
+            "language",
+            "submittedAt",
+        ]
 
 
 class SubmissionCreateSerializer(serializers.Serializer):

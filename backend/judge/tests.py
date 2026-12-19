@@ -321,3 +321,71 @@ class AdminApiTests(TestCase):
         list_res = self.client.get(f"/api/clarifications/?contestId={self.contest.id}", **coder_auth)
         self.assertEqual(list_res.status_code, 200)
         self.assertEqual(len(list_res.json()), 2)
+
+    def test_submission_detail_uses_uuid_and_blocks_other_users(self):
+        coder_token = Token.objects.create(user=self.coder)
+        coder_auth = {"HTTP_AUTHORIZATION": f"Token {coder_token.key}"}
+        other = User.objects.create_user("other", password="otherpassword")
+        other_token = Token.objects.create(user=other)
+        other_auth = {"HTTP_AUTHORIZATION": f"Token {other_token.key}"}
+        pub = str(self.submission.public_id)
+
+        # Unauthenticated rejected
+        self.assertEqual(self.client.get(f"/api/submissions/{pub}/").status_code, 401)
+        # Other participant gets 404 (cannot enumerate or read source_code)
+        self.assertEqual(self.client.get(f"/api/submissions/{pub}/", **other_auth).status_code, 404)
+        # Sequential integer ID URL returns 404
+        self.assertEqual(self.client.get(f"/api/submissions/{self.submission.id}/", **coder_auth).status_code, 404)
+        # Owner gets 200 with full code and publicId
+        owner_res = self.client.get(f"/api/submissions/{pub}/", **coder_auth)
+        self.assertEqual(owner_res.status_code, 200)
+        self.assertEqual(owner_res.json()["publicId"], pub)
+        self.assertEqual(owner_res.json()["source_code"], "print(3)")
+        # Admin gets 200
+        self.assertEqual(self.client.get(f"/api/submissions/{pub}/", **self.auth()).status_code, 200)
+
+    def test_profile_hides_source_code_and_output_from_other_users(self):
+        other = User.objects.create_user("viewer", password="viewerpassword")
+        other_token = Token.objects.create(user=other)
+        other_auth = {"HTTP_AUTHORIZATION": f"Token {other_token.key}"}
+        coder_token = Token.objects.create(user=self.coder)
+        coder_auth = {"HTTP_AUTHORIZATION": f"Token {coder_token.key}"}
+
+        # Public/other user cannot see source_code, judge_output, or sequential id
+        for headers in ({}, other_auth):
+            res = self.client.get("/api/profiles/coder/", **headers)
+            self.assertEqual(res.status_code, 200)
+            row = res.json()["recentSubmissions"][0]
+            self.assertNotIn("source_code", row)
+            self.assertNotIn("judge_output", row)
+            self.assertNotIn("id", row)
+            self.assertIn("publicId", row)
+
+        # Owner CAN see source_code
+        owner_res = self.client.get("/api/profiles/coder/", **coder_auth)
+        self.assertEqual(owner_res.status_code, 200)
+        self.assertIn("source_code", owner_res.json()["recentSubmissions"][0])
+
+    def test_submissions_mine_filter_restricts_even_admin(self):
+        Submission.objects.create(
+            user="admin",
+            contest=self.contest,
+            problem=self.problem,
+            language="python",
+            source_code="print(3)",
+            status="AC",
+        )
+        res = self.client.get("/api/submissions/?mine=1", **self.auth())
+        self.assertEqual(res.status_code, 200)
+        items = res.json()
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["user"], "admin")
+        self.assertNotIn("source_code", items[0])
+
+        coder_token = Token.objects.create(user=self.coder)
+        coder_res = self.client.get("/api/submissions/", HTTP_AUTHORIZATION=f"Token {coder_token.key}")
+        self.assertEqual(coder_res.status_code, 200)
+        coder_items = coder_res.json()
+        self.assertEqual(len(coder_items), 1)
+        self.assertEqual(coder_items[0]["user"], "coder")
+        self.assertNotIn("source_code", coder_items[0])

@@ -45,6 +45,7 @@ from .serializers import (
     SubmissionCreateSerializer,
     SubmissionResultSerializer,
     SubmissionSerializer,
+    SubmissionSummarySerializer,
     UserSerializer,
 )
 
@@ -177,7 +178,11 @@ def profile(request, username):
             {"date": item["day"].isoformat(), "count": item["count"]}
             for item in activity
         ],
-        "recentSubmissions": SubmissionSerializer(submissions_qs[:10], many=True).data,
+        "recentSubmissions": (
+            SubmissionSerializer(submissions_qs[:10], many=True).data
+            if can_edit
+            else SubmissionSummarySerializer(submissions_qs[:10], many=True).data
+        ),
     }
     if can_edit:
         payload["email"] = user_obj.email
@@ -423,16 +428,28 @@ def generate_tests(request):
 def submissions(request):
     if request.method == "GET":
         qs = Submission.objects.select_related("contest", "problem").order_by("-submitted_at")
-        if not request.user.is_staff:
+        mine_only = request.query_params.get("mine", "").lower() in ("1", "true", "yes")
+        if not request.user.is_staff or mine_only:
             qs = qs.filter(user=request.user.username)
-        default_limit = 1000 if request.user.is_staff else 100
+        contest_id = request.query_params.get("contestId")
+        if contest_id:
+            qs = qs.filter(contest_id=contest_id)
+        problem_letter = request.query_params.get("problemLetter")
+        if contest_id and problem_letter:
+            cp = ContestProblem.objects.filter(contest_id=contest_id, letter=problem_letter).first()
+            if cp:
+                qs = qs.filter(problem_id=cp.problem_id)
+            else:
+                return Response([])
+        default_limit = 1000 if (request.user.is_staff and not mine_only) else 100
         try:
             requested_limit = int(request.query_params.get("limit", default_limit))
         except (TypeError, ValueError):
             requested_limit = default_limit
         limit = min(max(requested_limit, 1), 5000)
         qs = qs[:limit]
-        return Response(SubmissionSerializer(qs, many=True).data)
+        serializer_cls = SubmissionSerializer if (request.user.is_staff and not mine_only) else SubmissionSummarySerializer
+        return Response(serializer_cls(qs, many=True).data)
 
     serializer = SubmissionCreateSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
@@ -473,6 +490,22 @@ def submissions(request):
         submission.judge_output = f"Stored in database, RabbitMQ unavailable: {exc}"
         submission.save(update_fields=["judge_output"])
     return Response(SubmissionSerializer(submission).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def submission_detail(request, public_id):
+    submission = (
+        Submission.objects.select_related("contest", "problem")
+        .filter(public_id=public_id)
+        .first()
+    )
+    if submission is None or (submission.user != request.user.username and not request.user.is_staff):
+        return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+    cp = ContestProblem.objects.filter(contest_id=submission.contest_id, problem_id=submission.problem_id).first()
+    payload = SubmissionSerializer(submission).data
+    payload["problemLetter"] = cp.letter if cp else ""
+    return Response(payload)
 
 
 @api_view(["POST"])

@@ -2,6 +2,7 @@ import { createBrowserRouter } from "react-router";
 import { Root } from "./components/Root";
 import { Dashboard } from "./components/Dashboard";
 import { ProblemView } from "./components/ProblemView";
+import { SubmissionDetail } from "./components/SubmissionDetail";
 import { Standings } from "./components/Standings";
 import { Profile } from "./components/Profile";
 import { Gym } from "./components/Gym";
@@ -28,6 +29,7 @@ export const router = createBrowserRouter([
       { path: "contests", Component: Dashboard },
       { path: "gym", Component: Gym },
       { path: "problem/:contestId/:problemId", Component: ProblemView },
+      { path: "submissions/:publicId", Component: SubmissionDetail },
       { path: "standings/:contestId", Component: Standings },
       { path: "profile/:username", Component: Profile },
     ],

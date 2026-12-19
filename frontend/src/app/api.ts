@@ -80,9 +80,11 @@ export interface StandingsPayload {
 
 export interface Submission {
   id: number;
+  publicId: string;
   user: string;
   contestId: string;
   problem: string;
+  problemLetter?: string;
   status: "AC" | "WA" | "TLE" | "MLE" | "RE" | "CE" | "Pending" | "Running";
   time: string;
   memory: string;
@@ -313,7 +315,23 @@ export const api = {
   problem: (contestId: string, letter: string) =>
     request<ProblemDetail>(`/contests/${contestId}/problems/${letter}/`),
   standings: (contestId: string) => request<StandingsPayload>(`/contests/${contestId}/standings/`),
-  submissions: (limit?: number) => request<Submission[]>(limit ? `/submissions/?limit=${limit}` : "/submissions/"),
+  submissions: (
+    opts?: number | { limit?: number; mine?: boolean; contestId?: string; problemLetter?: string },
+  ) => {
+    const params = new URLSearchParams();
+    if (typeof opts === "number") {
+      params.set("limit", String(opts));
+    } else if (opts) {
+      if (opts.limit) params.set("limit", String(opts.limit));
+      if (opts.mine) params.set("mine", "1");
+      if (opts.contestId) params.set("contestId", opts.contestId);
+      if (opts.problemLetter) params.set("problemLetter", opts.problemLetter);
+    }
+    const qs = params.toString();
+    return request<Submission[]>(qs ? `/submissions/?${qs}` : "/submissions/");
+  },
+  submissionDetail: (publicId: string) =>
+    request<Submission>(`/submissions/${encodeURIComponent(publicId)}/`),
   submit: (payload: {
     contest_id: string;
     problem_letter: string;

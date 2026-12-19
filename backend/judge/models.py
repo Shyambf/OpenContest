@@ -1,3 +1,4 @@
+import uuid
 from django.db import models
 
 
@@ -111,6 +112,7 @@ class Submission(models.Model):
         ("CE", "Compilation Error"),
     ]
 
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     user = models.CharField(max_length=120)
     contest = models.ForeignKey(Contest, related_name="submissions", on_delete=models.CASCADE)
     problem = models.ForeignKey(Problem, related_name="submissions", on_delete=models.CASCADE)

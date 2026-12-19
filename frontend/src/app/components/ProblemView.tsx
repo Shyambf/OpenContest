@@ -1,8 +1,38 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
-import { Play } from "lucide-react";
+import { Play, ExternalLink } from "lucide-react";
 import { api, type Clarification, type LanguageOption, type ProblemDetail, type Submission } from "../api";
+import { getVerdictMeta, VERDICT_LEGEND_ORDER, VERDICT_META } from "../verdicts";
 import { ContestStandings } from "./Standings";
+
+const DEFAULT_TEMPLATES: Record<string, string> = {
+  cpp: `#include <iostream>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    return 0;\n}\n`,
+  cpp20: `#include <iostream>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    return 0;\n}\n`,
+  c: `#include <stdio.h>\n\nint main(void) {\n\n    return 0;\n}\n`,
+  python: `# Your Python 3 solution\n`,
+  pypy3: `# Your PyPy 3 solution\n`,
+  java: `import java.io.*;\nimport java.util.*;\n\npublic class Main {\n    public static void main(String[] args) throws Exception {\n\n    }\n}\n`,
+  kotlin: `fun main() {\n\n}\n`,
+  csharp: `using System;\n\nclass Program {\n    static void Main() {\n\n    }\n}\n`,
+  go: `package main\n\nimport "fmt"\n\nfunc main() {\n    _ = fmt.Println\n}\n`,
+  nodejs: `'use strict';\nconst fs = require('fs');\nconst input = fs.readFileSync(0, 'utf8').trim();\n`,
+  rust: `use std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n}\n`,
+};
+
+function codeStorageKey(contestId: string, problemId: string, language: string) {
+  return `opencontest_code:${contestId}:${problemId}:${language}`;
+}
+
+function loadSavedCode(contestId?: string, problemId?: string, language?: string) {
+  const fallback = (language && DEFAULT_TEMPLATES[language]) || "";
+  if (!contestId || !problemId || !language) return fallback;
+  try {
+    const saved = localStorage.getItem(codeStorageKey(contestId, problemId, language));
+    return saved !== null ? saved : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export function ProblemView() {
   const { contestId, problemId } = useParams();
@@ -14,17 +44,22 @@ export function ProblemView() {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [submitMessage, setSubmitMessage] = useState("");
   const [runMessage, setRunMessage] = useState("");
-  const [code, setCode] = useState(`#include <iostream>
-using namespace std;
+  const [code, setCodeState] = useState(() => loadSavedCode(contestId, problemId, "cpp"));
 
-int main() {
-    int n;
-    cin >> n;
+  const setCode = (nextCode: string) => {
+    setCodeState(nextCode);
+    if (contestId && problemId && selectedLanguage) {
+      try {
+        localStorage.setItem(codeStorageKey(contestId, problemId, selectedLanguage), nextCode);
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  };
 
-    // Your code here
-
-    return 0;
-}`);
+  useEffect(() => {
+    setCodeState(loadSavedCode(contestId, problemId, selectedLanguage));
+  }, [contestId, problemId, selectedLanguage]);
 
   useEffect(() => {
     if (!contestId) return;
@@ -47,10 +82,8 @@ int main() {
     api.problem(contestId, problemId).then(setProblem);
     const loadSubmissions = () => {
       api
-        .submissions()
-        .then((items) =>
-          setSubmissions(items.filter((item) => item.contestId === contestId && item.problem.startsWith(`${problemId}.`))),
-        )
+        .submissions({ mine: true, contestId, problemLetter: problemId })
+        .then((items) => setSubmissions(items))
         .catch(() => undefined);
     };
     loadSubmissions();
@@ -73,7 +106,7 @@ int main() {
         source_code: code,
       });
       setSubmissions((current) => [submission, ...current]);
-      setSubmitMessage(`Submission #${submission.id} queued`);
+      setSubmitMessage("Решение отправлено на проверку");
       setActiveTab("submissions");
     } catch (error) {
       setSubmitMessage(error instanceof Error ? error.message : "Submit failed");
@@ -388,41 +421,67 @@ function HighlightedCodeArea({
 }
 
 function SubmissionsList({ submissions, compact = false }: { submissions: Submission[]; compact?: boolean }) {
-  const statusColor = (status: Submission["status"]) => {
-    if (status === "AC") return "text-[#879f27]";
-    if (["WA", "TLE", "MLE", "RE", "CE"].includes(status)) return "text-[#ca4754]";
-    return "text-[#e2b714]";
-  };
-
   return (
-    <div className={compact ? "p-4" : "p-6"}>
-      <h3 className="text-[#e2b714] mb-4">Your Submissions</h3>
+    <div className={compact ? "p-4" : "max-w-5xl mx-auto p-6 space-y-5"}>
       <div className="space-y-3">
-        {submissions.map((sub) => (
-          <div key={sub.id} className="border border-[#646669] rounded p-4">
-            <div className="flex items-center justify-between mb-2">
-              <span className={`text-sm ${statusColor(sub.status)}`}>
-                {sub.status}
+        <h3 className="text-[#e2b714]">Мои отправки</h3>
+        <div className="flex flex-wrap gap-2 text-xs">
+          {VERDICT_LEGEND_ORDER.map((code) => {
+            const meta = VERDICT_META[code];
+            return (
+              <span
+                key={code}
+                title={meta.description}
+                className="inline-flex items-center gap-1.5 px-2 py-1 border border-[#3c3f43] rounded bg-[#2c2e31] text-[#d1d0c5]"
+              >
+                <span className={`font-mono ${meta.textClass}`}>{meta.short}</span>
+                <span className="text-[#646669]">— {meta.label}</span>
               </span>
-              <span className="text-xs text-[#646669]">{new Date(sub.submittedAt).toLocaleString()}</span>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="space-y-2.5">
+        {submissions.map((sub) => {
+          const meta = getVerdictMeta(sub.status);
+          return (
+            <div
+              key={sub.publicId || sub.id}
+              className="border border-[#646669] bg-[#2c2e31] rounded px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:border-[#e2b714] transition-colors"
+            >
+              <div className="flex flex-wrap items-center gap-3 min-w-0">
+                <span
+                  title={meta.description}
+                  className={`px-2 py-0.5 border rounded text-xs font-mono shrink-0 ${meta.badgeClass}`}
+                >
+                  {meta.short}
+                </span>
+                <span className={`text-sm shrink-0 ${meta.textClass}`}>{meta.label}</span>
+                <span className="text-xs text-[#d1d0c5] truncate">{sub.problem}</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-xs text-[#646669]">
+                <span>{sub.language}</span>
+                <span>{sub.time}</span>
+                <span>{sub.memory}</span>
+                <span>{new Date(sub.submittedAt).toLocaleString()}</span>
+                <Link
+                  to={`/submissions/${sub.publicId}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#e2b714] text-[#e2b714] rounded hover:bg-[#e2b714] hover:text-[#323437] transition-colors"
+                >
+                  <span>Открыть</span>
+                  <ExternalLink size={12} />
+                </Link>
+              </div>
             </div>
-            <div className="mb-2 text-sm text-[#d1d0c5]">
-              {sub.contestId} / {sub.problem}
-            </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#646669]">
-              <span>{sub.language}</span>
-              <span>{sub.time}</span>
-              <span>{sub.memory}</span>
-            </div>
-            <div className="mt-3 border-t border-[#3c3f43] pt-3">
-              <div className="mb-1 text-[11px] uppercase tracking-wide text-[#646669]">System result</div>
-              <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded bg-[#2c2e31] p-3 text-xs leading-relaxed text-[#d1d0c5]">
-                {sub.judge_output || (sub.status === "Pending" || sub.status === "Running" ? "Waiting for runner..." : "No judge output yet.")}
-              </pre>
-            </div>
+          );
+        })}
+        {submissions.length === 0 && (
+          <div className="text-[#646669] border border-[#3c3f43] rounded p-4 text-sm">
+            Пока нет ваших отправок по этой задаче.
           </div>
-        ))}
-        {submissions.length === 0 && <div className="text-[#646669]">No submissions yet.</div>}
+        )}
       </div>
     </div>
   );
