@@ -82,6 +82,7 @@ export function ProblemView() {
     setCodeState(nextCode);
     if (contestId && problemId && selectedLanguage) {
       try {
+        localStorage.setItem(langStorageKey(contestId, problemId), selectedLanguage);
         localStorage.setItem(codeStorageKey(contestId, problemId, selectedLanguage), nextCode);
       } catch {
         // Ignore storage quota errors
