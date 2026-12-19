@@ -20,7 +20,27 @@ const DEFAULT_TEMPLATES: Record<string, string> = {
 };
 
 function codeStorageKey(contestId: string, problemId: string, language: string) {
-  return `opencontest_code:${contestId}:${problemId}:${language}`;
+  const user = api.currentUser()?.username ?? "anon";
+  return `opencontest_code:${user}:${contestId}:${problemId}:${language}`;
+}
+
+function langStorageKey(contestId: string, problemId: string) {
+  const user = api.currentUser()?.username ?? "anon";
+  return `opencontest_lang:${user}:${contestId}:${problemId}`;
+}
+
+function loadSavedLang(contestId?: string, problemId?: string, available?: LanguageOption[]) {
+  const fallback = available?.[0]?.id ?? "cpp";
+  if (!contestId || !problemId) return fallback;
+  try {
+    const saved = localStorage.getItem(langStorageKey(contestId, problemId));
+    if (saved && (!available || available.length === 0 || available.some((item) => item.id === saved))) {
+      return saved;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function loadSavedCode(contestId?: string, problemId?: string, language?: string) {
@@ -37,14 +57,25 @@ function loadSavedCode(contestId?: string, problemId?: string, language?: string
 export function ProblemView() {
   const { contestId, problemId } = useParams();
   const [activeTab, setActiveTab] = useState<"statement" | "editor" | "submissions" | "standings" | "clarifications">("statement");
-  const [selectedLanguage, setSelectedLanguage] = useState("cpp");
   const [languages, setLanguages] = useState<LanguageOption[]>([{ id: "cpp", label: "C++ 17" }]);
+  const [selectedLanguage, setSelectedLanguageState] = useState(() => loadSavedLang(contestId, problemId));
   const [problemLetters, setProblemLetters] = useState<string[]>(["A"]);
   const [problem, setProblem] = useState<ProblemDetail | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [submitMessage, setSubmitMessage] = useState("");
   const [runMessage, setRunMessage] = useState("");
-  const [code, setCodeState] = useState(() => loadSavedCode(contestId, problemId, "cpp"));
+  const [code, setCodeState] = useState(() => loadSavedCode(contestId, problemId, selectedLanguage));
+
+  const setSelectedLanguage = (lang: string) => {
+    setSelectedLanguageState(lang);
+    if (contestId && problemId && lang) {
+      try {
+        localStorage.setItem(langStorageKey(contestId, problemId), lang);
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  };
 
   const setCode = (nextCode: string) => {
     setCodeState(nextCode);
@@ -58,8 +89,16 @@ export function ProblemView() {
   };
 
   useEffect(() => {
+    setSubmitMessage("");
+    setRunMessage("");
+    const nextLang = loadSavedLang(contestId, problemId, languages);
+    setSelectedLanguageState(nextLang);
+    setCodeState(loadSavedCode(contestId, problemId, nextLang));
+  }, [contestId, problemId]);
+
+  useEffect(() => {
     setCodeState(loadSavedCode(contestId, problemId, selectedLanguage));
-  }, [contestId, problemId, selectedLanguage]);
+  }, [selectedLanguage]);
 
   useEffect(() => {
     if (!contestId) return;
@@ -68,13 +107,16 @@ export function ProblemView() {
     const loadLanguages = () => {
       api.languages().then((items) => {
         setLanguages(items);
-        setSelectedLanguage((current) => (items.some((item) => item.id === current) ? current : items[0]?.id ?? ""));
+        setSelectedLanguageState((current) => {
+          if (items.some((item) => item.id === current)) return current;
+          return loadSavedLang(contestId, problemId, items);
+        });
       });
     };
     loadLanguages();
     const interval = window.setInterval(loadLanguages, 5000);
     return () => window.clearInterval(interval);
-  }, [contestId]);
+  }, [contestId, problemId]);
 
   useEffect(() => {
     if (!contestId || !problemId) return;
@@ -172,6 +214,8 @@ export function ProblemView() {
       {activeTab === "editor" && (
         <div className="min-h-[calc(100vh-160px)] bg-[#2c2e31]">
           <CodeEditor
+            key={`${contestId}:${problemId}`}
+            problemLabel={problem ? `${problemId}. ${problem.name}` : `Задача ${problemId || "A"}`}
             code={code}
             setCode={setCode}
             selectedLanguage={selectedLanguage}
@@ -181,6 +225,7 @@ export function ProblemView() {
             submitMessage={submitMessage}
             onRun={runSample}
             runMessage={runMessage}
+            editorKey={`${contestId}:${problemId}:${selectedLanguage}`}
           />
         </div>
       )}
@@ -270,6 +315,7 @@ function ProblemStatement({ problemId, problem }: { problemId: string; problem: 
 }
 
 function CodeEditor({
+  problemLabel,
   code,
   setCode,
   selectedLanguage,
@@ -279,7 +325,9 @@ function CodeEditor({
   submitMessage,
   onRun,
   runMessage,
+  editorKey,
 }: {
+  problemLabel: string;
   code: string;
   setCode: (code: string) => void;
   selectedLanguage: string;
@@ -289,35 +337,41 @@ function CodeEditor({
   submitMessage: string;
   onRun: () => void;
   runMessage: string;
+  editorKey: string;
 }) {
   const hasLanguages = languages.length > 0;
 
   return (
     <div className="flex flex-col bg-[#2c2e31]">
-      <div className="border-b border-[#646669] px-6 py-3 flex items-center justify-between">
-        <select
-          value={selectedLanguage}
-          onChange={(e) => setSelectedLanguage(e.target.value)}
-          disabled={!hasLanguages}
-          className="bg-[#323437] border border-[#646669] rounded px-3 py-1.5 text-[#d1d0c5] text-sm focus:outline-none focus:border-[#e2b714]"
-        >
-          {hasLanguages ? (
-            languages.map((language) => (
-              <option key={language.id} value={language.id}>
-                {language.label}
-              </option>
-            ))
-          ) : (
-            <option value="">No online runner</option>
-          )}
-        </select>
+      <div className="border-b border-[#646669] px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="px-2.5 py-1 border border-[#e2b714]/60 text-[#e2b714] rounded text-xs">
+            {problemLabel}
+          </span>
+          <select
+            value={selectedLanguage}
+            onChange={(e) => setSelectedLanguage(e.target.value)}
+            disabled={!hasLanguages}
+            className="bg-[#323437] border border-[#646669] rounded px-3 py-1.5 text-[#d1d0c5] text-sm focus:outline-none focus:border-[#e2b714]"
+          >
+            {hasLanguages ? (
+              languages.map((language) => (
+                <option key={language.id} value={language.id}>
+                  {language.label}
+                </option>
+              ))
+            ) : (
+              <option value="">No online runner</option>
+            )}
+          </select>
+        </div>
         <div className="flex items-center gap-2 text-[#646669] text-xs">
           <span>Tab: 4 spaces</span>
         </div>
       </div>
 
       <div className="flex-1 relative min-h-[400px]">
-        <HighlightedCodeArea code={code} language={selectedLanguage} onChange={setCode} />
+        <HighlightedCodeArea key={editorKey} code={code} language={selectedLanguage} onChange={setCode} />
       </div>
 
       <div className="border-t border-[#646669] px-6 py-4 flex items-center justify-between bg-[#323437]">
@@ -356,13 +410,13 @@ function HighlightedCodeArea({
   onChange: (code: string) => void;
 }) {
   const [scrollTop, setScrollTop] = useState(0);
-  const keywords =
-    language === "python"
-      ? /\b(import|from|def|class|return|if|elif|else|for|while|in|not|and|or|try|except|with|as|True|False|None|print|input|range|int|float|str|list|dict|set|len|map|sum|max|min)\b/
-      : /\b(#include|using|namespace|int|long long|long|double|float|char|bool|string|vector|map|set|queue|stack|return|if|else|for|while|cin|cout|std|true|false|void|auto|const)\b/;
+  const isPython = language === "python" || language === "pypy3";
+  const keywords = isPython
+    ? /\b(import|from|def|class|return|if|elif|else|for|while|in|not|and|or|try|except|with|as|True|False|None|print|input|range|int|float|str|list|dict|set|len|map|sum|max|min)\b/
+    : /\b(#include|using|namespace|int|long long|long|double|float|char|bool|string|vector|map|set|queue|stack|return|if|else|for|while|cin|cout|std|true|false|void|auto|const)\b/;
 
   const renderLine = (line: string, index: number) => {
-    const commentStart = language === "python" ? line.indexOf("#") : line.indexOf("//");
+    const commentStart = isPython ? line.indexOf("#") : line.indexOf("//");
     const codePart = commentStart >= 0 ? line.slice(0, commentStart) : line;
     const commentPart = commentStart >= 0 ? line.slice(commentStart) : "";
     const tokens = codePart.split(/("[^"]*"|'[^']*'|\b\d+(?:\.\d+)?\b)/g);
