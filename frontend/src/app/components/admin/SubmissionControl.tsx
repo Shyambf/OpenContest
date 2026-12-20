@@ -9,6 +9,7 @@ const STATUSES: Array<Submission["status"]> = ["Pending", "Running", "AC", "WA",
 export function SubmissionControl() {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [contests, setContests] = useState<Contest[]>([]);
+  const [selectedContestProblems, setSelectedContestProblems] = useState<string[]>([]);
   const [selectedSubmission, setSelectedSubmission] = useState<Submission | null>(null);
   const [wrapText, setWrapText] = useState(false);
   const [actionMessage, setActionMessage] = useState("");
@@ -19,7 +20,9 @@ export function SubmissionControl() {
   const [userFilter, setUserFilter] = useState("");
 
   useEffect(() => {
-    api.contests().then(setContests).catch(() => undefined);
+    const loadContests = () => {
+      api.contests().then(setContests).catch(() => undefined);
+    };
     const loadSubmissions = () => {
       api.submissions(5000).then((items) => {
         setSubmissions(items);
@@ -28,13 +31,38 @@ export function SubmissionControl() {
         );
       });
     };
+    loadContests();
     loadSubmissions();
-    const interval = window.setInterval(loadSubmissions, 3000);
-    return () => window.clearInterval(interval);
+    const submissionsInterval = window.setInterval(loadSubmissions, 3000);
+    const contestsInterval = window.setInterval(loadContests, 15000);
+    return () => {
+      window.clearInterval(submissionsInterval);
+      window.clearInterval(contestsInterval);
+    };
   }, []);
 
   useEffect(() => {
     setProblemFilter("all");
+    if (contestFilter === "all") {
+      setSelectedContestProblems([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .contestProblems(contestFilter)
+      .then((items) => {
+        if (!cancelled) {
+          setSelectedContestProblems(items.map((item) => `${item.letter}. ${item.problem.name}`));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSelectedContestProblems([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [contestFilter]);
 
   const filteredSubmissions = useMemo(() => {
@@ -50,16 +78,33 @@ export function SubmissionControl() {
   }, [contestFilter, languageFilter, problemFilter, statusFilter, submissions, userFilter]);
 
   const contestOptions = useMemo(() => {
-    const ids = new Set(submissions.map((sub) => sub.contestId));
-    return [...ids].sort();
-  }, [submissions]);
+    const statusOrder: Record<Contest["status"], number> = {
+      live: 0,
+      upcoming: 1,
+      finished: 2,
+    };
+    const byId = new Map<string, { id: string; label: string; rank: number }>();
+    for (const contest of contests) {
+      byId.set(contest.id, {
+        id: contest.id,
+        label: `${contest.title} (${contest.status})`,
+        rank: statusOrder[contest.status] ?? 3,
+      });
+    }
+    for (const sub of submissions) {
+      if (!byId.has(sub.contestId)) {
+        byId.set(sub.contestId, { id: sub.contestId, label: sub.contestId, rank: 4 });
+      }
+    }
+    return [...byId.values()].sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label));
+  }, [contests, submissions]);
 
   const problemOptions = useMemo(() => {
-    const items = submissions
+    const fromSubmissions = submissions
       .filter((sub) => contestFilter === "all" || sub.contestId === contestFilter)
       .map((sub) => sub.problem);
-    return [...new Set(items)].sort();
-  }, [contestFilter, submissions]);
+    return [...new Set([...selectedContestProblems, ...fromSubmissions])].sort();
+  }, [contestFilter, selectedContestProblems, submissions]);
 
   const languageOptions = useMemo(() => {
     return [...new Set(submissions.map((sub) => sub.language))].sort();
@@ -90,8 +135,6 @@ export function SubmissionControl() {
       }))
       .sort((a, b) => b.total - a.total || a.key.localeCompare(b.key));
   }, [filteredSubmissions]);
-
-  const contestTitle = (contestId: string) => contests.find((contest) => contest.id === contestId)?.title ?? contestId;
 
   const getStatusColor = (status: Submission["status"]) => {
     switch (status) {
@@ -200,9 +243,9 @@ export function SubmissionControl() {
             <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
               <FilterSelect label="Contest" value={contestFilter} onChange={setContestFilter}>
                 <option value="all">All contests</option>
-                {contestOptions.map((contestId) => (
-                  <option key={contestId} value={contestId}>
-                    {contestTitle(contestId)}
+                {contestOptions.map((contest) => (
+                  <option key={contest.id} value={contest.id}>
+                    {contest.label}
                   </option>
                 ))}
               </FilterSelect>

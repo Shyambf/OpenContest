@@ -3,6 +3,7 @@ from django.contrib.auth.models import User
 from django.utils.text import slugify
 from rest_framework import serializers
 
+from .contests import sync_contest_status
 from .models import (
     Clarification,
     Contest,
@@ -259,7 +260,7 @@ class ContestWriteSerializer(serializers.Serializer):
         self._replace_problems(contest, problem_ids)
         contest.participants = contest.registrations.count()
         contest.save(update_fields=["participants"])
-        return contest
+        return sync_contest_status(contest)
 
     def update(self, instance, validated_data):
         problem_ids = validated_data.pop("problem_ids", None)
@@ -269,7 +270,7 @@ class ContestWriteSerializer(serializers.Serializer):
         instance.save()
         if problem_ids is not None:
             self._replace_problems(instance, problem_ids)
-        return instance
+        return sync_contest_status(instance)
 
 
 class SubmissionSerializer(serializers.ModelSerializer):

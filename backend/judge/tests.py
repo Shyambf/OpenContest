@@ -2,6 +2,7 @@ from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from datetime import timedelta
 from rest_framework.authtoken.models import Token
 from io import BytesIO
 import json
@@ -389,3 +390,128 @@ class AdminApiTests(TestCase):
         self.assertEqual(len(coder_items), 1)
         self.assertEqual(coder_items[0]["user"], "coder")
         self.assertNotIn("source_code", coder_items[0])
+
+    def test_contests_auto_open_and_close_by_time(self):
+        now = timezone.now()
+        coder_token = Token.objects.create(user=self.coder)
+        coder_auth = {"HTTP_AUTHORIZATION": f"Token {coder_token.key}"}
+
+        # Upcoming contest whose start_time passed -> opens to live
+        due_open = Contest.objects.create(
+            id="auto-open",
+            title="Auto Open",
+            start_time=now - timedelta(minutes=5),
+            duration_minutes=60,
+            status="upcoming",
+        )
+        ContestProblem.objects.create(contest=due_open, problem=self.problem, letter="A")
+
+        # Live contest whose end_time passed -> closes to finished
+        due_close = Contest.objects.create(
+            id="auto-close",
+            title="Auto Close",
+            start_time=now - timedelta(minutes=120),
+            duration_minutes=60,
+            status="live",
+        )
+        ContestProblem.objects.create(contest=due_close, problem=self.problem, letter="A")
+
+        # Upcoming contest already past end_time -> goes directly to finished
+        missed = Contest.objects.create(
+            id="auto-missed",
+            title="Auto Missed",
+            start_time=now - timedelta(minutes=180),
+            duration_minutes=30,
+            status="upcoming",
+        )
+
+        # Future upcoming contest -> stays upcoming
+        future = Contest.objects.create(
+            id="auto-future",
+            title="Auto Future",
+            start_time=now + timedelta(minutes=30),
+            duration_minutes=60,
+            status="upcoming",
+        )
+        ContestProblem.objects.create(contest=future, problem=self.problem, letter="A")
+
+        # Manually finished contest before end_time -> stays finished
+        manual_closed = Contest.objects.create(
+            id="manual-closed",
+            title="Manual Closed",
+            start_time=now - timedelta(minutes=5),
+            duration_minutes=60,
+            status="finished",
+        )
+
+        # Gym contest past duration -> untouched
+        gym = Contest.objects.create(
+            id="gym-forever",
+            title="Gym",
+            start_time=now - timedelta(days=5),
+            duration_minutes=60,
+            status="live",
+            is_gym=True,
+        )
+
+        res = self.client.get("/api/contests/")
+        self.assertEqual(res.status_code, 200)
+        statuses = {item["id"]: item["status"] for item in res.json()}
+        self.assertEqual(statuses["auto-open"], "live")
+        self.assertEqual(statuses["auto-close"], "finished")
+        self.assertEqual(statuses["auto-missed"], "finished")
+        self.assertEqual(statuses["auto-future"], "upcoming")
+        self.assertEqual(statuses["manual-closed"], "finished")
+
+        gym.refresh_from_db()
+        self.assertEqual(gym.status, "live")
+
+        # Future contest blocks participant from viewing problems and submitting
+        self.assertEqual(self.client.get(f"/api/contests/{future.id}/problems/", **coder_auth).status_code, 403)
+        # Newly opened contest allows participant to view problems
+        self.assertEqual(self.client.get(f"/api/contests/{due_open.id}/problems/", **coder_auth).status_code, 200)
+        # Closed contest rejects new participant submission
+        sub_res = self.client.post(
+            "/api/submissions/",
+            data={
+                "contest_id": due_close.id,
+                "problem_letter": "A",
+                "language": "python",
+                "source_code": "print(3)",
+            },
+            content_type="application/json",
+            **coder_auth,
+        )
+        self.assertEqual(sub_res.status_code, 400)
+
+    def test_standings_and_problems_sync_single_contest(self):
+        now = timezone.now()
+        due_open = Contest.objects.create(
+            id="open-via-prob",
+            title="Open Via Problems",
+            start_time=now - timedelta(minutes=1),
+            duration_minutes=60,
+            status="upcoming",
+        )
+        ContestProblem.objects.create(contest=due_open, problem=self.problem, letter="A")
+        coder_token = Token.objects.create(user=self.coder)
+        res_prob = self.client.get(
+            f"/api/contests/{due_open.id}/problems/",
+            HTTP_AUTHORIZATION=f"Token {coder_token.key}",
+        )
+        self.assertEqual(res_prob.status_code, 200)
+        due_open.refresh_from_db()
+        self.assertEqual(due_open.status, "live")
+
+        due_close = Contest.objects.create(
+            id="close-via-standings",
+            title="Close Via Standings",
+            start_time=now - timedelta(minutes=90),
+            duration_minutes=60,
+            status="live",
+        )
+        res_st = self.client.get(f"/api/contests/{due_close.id}/standings/")
+        self.assertEqual(res_st.status_code, 200)
+        self.assertEqual(res_st.json()["status"], "finished")
+        due_close.refresh_from_db()
+        self.assertEqual(due_close.status, "finished")

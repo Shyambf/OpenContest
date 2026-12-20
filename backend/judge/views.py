@@ -24,6 +24,7 @@ from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework import status
 from rest_framework.response import Response
 
+from .contests import sync_contest_status, sync_contest_statuses
 from .models import Clarification, Contest, ContestProblem, ContestRegistration, Problem, RunnerStatus, SampleTest, Submission
 from .queue import publish_submission
 from .standings import FINAL_STATUSES, recompute_contest_standings
@@ -192,6 +193,7 @@ def profile(request, username):
 @api_view(["GET"])
 @permission_classes([IsAdminUser])
 def admin_summary(_request):
+    sync_contest_statuses()
     recent_submissions = (
         Submission.objects.select_related("contest", "problem")
         .order_by("-submitted_at")[:8]
@@ -218,6 +220,7 @@ def admin_summary(_request):
 @permission_classes([AllowAny])
 def contests(request):
     if request.method == "GET":
+        sync_contest_statuses()
         qs = Contest.objects.filter(is_gym=False).order_by("start_time")
         return Response(ContestSerializer(qs, many=True, context={"request": request}).data)
 
@@ -235,6 +238,7 @@ def contests(request):
 def contest_admin_detail(request, contest_id):
     contest = get_object_or_404(Contest, id=contest_id)
     if request.method == "GET":
+        sync_contest_status(contest)
         return Response(ContestSerializer(contest, context={"request": request}).data)
     if request.method == "PUT":
         serializer = ContestWriteSerializer(contest, data=request.data)
@@ -319,6 +323,7 @@ def gyms(_request):
 @permission_classes([AllowAny])
 def contest_problems(request, contest_id):
     contest = get_object_or_404(Contest, id=contest_id)
+    sync_contest_status(contest)
     if not contest.is_gym and contest.status == "upcoming":
         if not (request.user.is_authenticated and request.user.is_staff):
             return Response({"detail": "Contest has not started yet."}, status=status.HTTP_403_FORBIDDEN)
@@ -338,6 +343,7 @@ def problem_detail(request, contest_id, letter):
     if not contest_problem:
         return Response({"detail": "Problem not found."}, status=status.HTTP_404_NOT_FOUND)
     contest = contest_problem.contest
+    sync_contest_status(contest)
     if not contest.is_gym and contest.status == "upcoming":
         if not (request.user.is_authenticated and request.user.is_staff):
             return Response({"detail": "Contest has not started yet."}, status=status.HTTP_403_FORBIDDEN)
@@ -460,8 +466,9 @@ def submissions(request):
         letter=data["problem_letter"],
     )
     contest = contest_problem.contest
+    now = timezone.now()
+    sync_contest_status(contest, now=now)
     if not contest.is_gym and not contest.allow_virtual:
-        now = timezone.now()
         if contest.status == "upcoming" or now < contest.start_time:
             if not request.user.is_staff:
                 return Response({"detail": "Contest has not started yet."}, status=status.HTTP_400_BAD_REQUEST)
@@ -470,7 +477,7 @@ def submissions(request):
                 return Response({"detail": "Contest has already ended."}, status=status.HTTP_400_BAD_REQUEST)
         elif contest.duration_minutes:
             end_time = contest.start_time + timedelta(minutes=contest.duration_minutes)
-            if now > end_time and not request.user.is_staff:
+            if now >= end_time and not request.user.is_staff:
                 return Response({"detail": "Contest duration has expired."}, status=status.HTTP_400_BAD_REQUEST)
 
     if not contest.is_gym:
@@ -790,9 +797,10 @@ def import_problem_archive(request):
 @permission_classes([AllowAny])
 def standings(_request, contest_id):
     contest = get_object_or_404(Contest, id=contest_id)
+    now = timezone.now()
+    sync_contest_status(contest, now=now)
     if not contest.standings.exists():
         recompute_contest_standings(contest)
-    now = timezone.now()
     elapsed_minutes = max(0, int((now - contest.start_time).total_seconds() // 60))
     if contest.status == "finished" and contest.duration_minutes:
         elapsed_minutes = min(elapsed_minutes, contest.duration_minutes)

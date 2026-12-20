@@ -9,11 +9,19 @@ export function Dashboard() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api
-      .contests()
-      .then(setContests)
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
+    const loadContests = () => {
+      api
+        .contests()
+        .then((data) => {
+          setContests(data);
+          setError("");
+        })
+        .catch((err) => setError(err.message))
+        .finally(() => setLoading(false));
+    };
+    loadContests();
+    const interval = window.setInterval(loadContests, 15000);
+    return () => window.clearInterval(interval);
   }, []);
 
   const liveContests = contests.filter((c) => c.status === "live");
